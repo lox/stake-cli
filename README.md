@@ -28,7 +28,7 @@ Preferred browser-first login:
 ./dist/stake-cli auth login family-trust
 ```
 
-That flow opens a visible browser at Stake's login page and lets you complete login and MFA.
+That flow runs headless by default and uses configured 1Password credentials to complete login and MFA. Pass `--headless=false` to open a visible browser for manual authentication.
 
 Without `--alias`, `--user-id`, or a positional alias, `auth login` starts in discovery mode. It captures the first available session, infers the active alias, then writes all linked aliases it can discover.
 
