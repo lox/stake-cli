@@ -242,7 +242,7 @@ type authLoginCmd struct {
 	UserID         string        `help:"Stake user_id to target for the initial login" name:"user-id" xor:"login-target"`
 	LoginURL       string        `help:"Stake sign-in URL to open in the browser" default:"https://trading.hellostake.com/auth/login" name:"login-url"`
 	BrowserTimeout time.Duration `help:"Maximum time allowed for browser startup and initial navigation" default:"2m" name:"browser-timeout"`
-	Headless       bool          `help:"Run headless instead of opening a visible browser" name:"headless"`
+	Headless       bool          `help:"Run without opening a visible browser" default:"true" name:"headless"`
 	AutoClose      bool          `help:"Close the browser after preparing the login page instead of leaving it open for manual auth" name:"auto-close"`
 	OPItem         string        `help:"1Password item reference used to autofill email, password, and MFA (op://vault/item)" name:"op-item"`
 	OPAccount      string        `help:"1Password desktop account to use instead of OP_SERVICE_ACCOUNT_TOKEN" name:"op-account"`
@@ -349,7 +349,7 @@ func (c *authLoginCmd) loginConfig(runtime *runtime, accountName string, expecte
 		LoginURL:       c.LoginURL,
 		BrowserTimeout: c.BrowserTimeout,
 		ShowBrowser:    !c.Headless,
-		KeepBrowser:    !c.AutoClose,
+		KeepBrowser:    !c.Headless && !c.AutoClose,
 		PromptInput:    runtime.stdin,
 	}
 }

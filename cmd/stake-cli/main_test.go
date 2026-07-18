@@ -600,11 +600,11 @@ func TestExecuteAuthLoginCommandDelegatesToScaffold(t *testing.T) {
 	if capturedConfig.BrowserTimeout != 45*time.Second {
 		t.Fatalf("unexpected browser timeout: %s", capturedConfig.BrowserTimeout)
 	}
-	if !capturedConfig.ShowBrowser {
-		t.Fatal("expected visible browser by default")
+	if capturedConfig.ShowBrowser {
+		t.Fatal("expected headless browser by default")
 	}
-	if !capturedConfig.KeepBrowser {
-		t.Fatal("expected browser to stay open by default")
+	if capturedConfig.KeepBrowser {
+		t.Fatal("expected headless browser to close by default")
 	}
 
 	var response authLoginResponse
