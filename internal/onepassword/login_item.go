@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"strings"
 
-	onepasswordsdk "github.com/1password/onepassword-sdk-go"
+	onepasswordsdk "github.com/lox/onepassword-sdk-native-go"
 )
 
 const (
