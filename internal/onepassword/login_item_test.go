@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	onepasswordsdk "github.com/1password/onepassword-sdk-go"
+	onepasswordsdk "github.com/lox/onepassword-sdk-native-go"
 )
 
 type fakeSecretsResolver struct {
