@@ -27,21 +27,6 @@ archives:
       - goos: windows
         formats: [zip]
 
-homebrew_casks:
-  - name: stake-cli
-    repository:
-      owner: lox
-      name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-    homepage: https://github.com/lox/stake-cli
-    description: CLI for Stake accounts backed by stored session tokens
-    hooks:
-      post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/stake-cli"]
-          end
-
 checksum:
   name_template: "checksums.txt"
 
