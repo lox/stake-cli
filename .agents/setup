@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+step() {
+  printf '\n[%s] %s\n' "$(date -u +%H:%M:%S)" "$1"
+}
+
+step "Installing system dependencies"
+packages=()
+if ! command -v curl >/dev/null 2>&1; then
+  packages+=(ca-certificates curl)
+fi
+if ! command -v chromium >/dev/null 2>&1 \
+  && ! command -v chromium-browser >/dev/null 2>&1 \
+  && ! command -v google-chrome >/dev/null 2>&1 \
+  && ! command -v google-chrome-stable >/dev/null 2>&1; then
+  packages+=(chromium)
+fi
+if ((${#packages[@]})); then
+  sudo apt-get update
+  sudo apt-get install -y --no-install-recommends "${packages[@]}"
+fi
+
+step "Installing mise"
+if ! command -v mise >/dev/null 2>&1; then
+  curl https://mise.run | sh
+fi
+mise_bin="$(command -v mise 2>/dev/null || true)"
+if [[ -z "$mise_bin" ]]; then
+  mise_bin="$HOME/.local/bin/mise"
+fi
+if [[ ! -x "$mise_bin" ]]; then
+  printf 'mise was installed but is not executable at %s\n' "$mise_bin" >&2
+  exit 1
+fi
+
+step "Installing pinned development tools"
+"$mise_bin" trust --yes "$repo_root/mise.toml"
+"$mise_bin" install --yes
+
+step "Preparing Go dependencies and stake-cli"
+"$mise_bin" exec -- go mod download
+"$mise_bin" run install:global
+"$HOME/bin/stake-cli" --help >/dev/null
+
+step "Persisting the repository toolchain for login shells"
+profile="$HOME/.bash_profile"
+profile_marker="# stake-cli orb toolchain"
+if [[ ! -e "$profile" ]]; then
+  printf '%s\n' '[[ -f "$HOME/.profile" ]] && source "$HOME/.profile"' > "$profile"
+fi
+if ! grep -Fqx "$profile_marker" "$profile" 2>/dev/null; then
+  cat >> "$profile" <<EOF
+
+$profile_marker
+if [[ "\${PWD}" == "$repo_root" ]]; then
+  export PATH="\$HOME/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH"
+fi
+EOF
+fi
+
+step "Orb setup complete"

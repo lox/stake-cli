@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# stake-cli has no services or authentication state to repair when an orb wakes.
+exit 0
