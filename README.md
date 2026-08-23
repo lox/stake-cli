@@ -7,6 +7,7 @@
 - XDG-backed local auth store
 - Direct CLI access to Stake using stored session tokens
 - Browser-first login with optional 1Password-backed credential and MFA entry
+- Current ASX and US cash balances
 - Normalized ASX and US trades from Stake
 
 ## Library Usage
@@ -24,8 +25,8 @@ Preferred browser-first login:
 
 ```bash
 ./dist/stake-cli auth login
-./dist/stake-cli auth login personal
-./dist/stake-cli auth login family-trust
+./dist/stake-cli auth login primary
+./dist/stake-cli auth login example-trust
 ```
 
 That flow runs headless by default and uses configured 1Password credentials to complete login and MFA. Pass `--headless=false` to open a visible browser for manual authentication.
@@ -39,11 +40,11 @@ If the alias already exists in the auth store and has a known `user_id`, `auth l
 To target the initial login explicitly, use either `--alias` or `--user-id`:
 
 ```bash
-./dist/stake-cli auth login --alias personal
-./dist/stake-cli auth login --user-id 303b50f6-d7bf-4856-b2ef-2e11a958795f
+./dist/stake-cli auth login --alias primary
+./dist/stake-cli auth login --user-id 11111111-2222-3333-4444-555555555555
 ```
 
-After the first successful capture, `auth login` discovers the linked Stake users, generates deterministic aliases such as `personal`, `family-trust`, and `smsf`, then runs additional isolated browser logins for the remaining aliases so each saved account gets its own fresh token. This avoids `/api/user/switch` invalidating tokens that were already written earlier in the sync.
+After the first successful capture, `auth login` discovers the linked Stake users, generates deterministic aliases such as `personal`, trust slugs like `example-trust`, and `smsf`, then runs additional isolated browser logins for the remaining aliases so each saved account gets its own fresh token. This avoids `/api/user/switch` invalidating tokens that were already written earlier in the sync.
 
 When 1Password automation is configured, those follow-up alias captures reuse the same stored credentials automatically. Without 1Password automation, each additional alias capture still runs in its own browser session and may require you to complete the login flow again.
 
@@ -54,19 +55,19 @@ Service-account auth:
 ```bash
 export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
 
-./dist/stake-cli auth login personal \
+./dist/stake-cli auth login primary \
   --op-item op://Private/stake.com
 ```
 
 Desktop-app auth:
 
 ```bash
-./dist/stake-cli auth login family-trust \
+./dist/stake-cli auth login example-trust \
   --op-item op://Private/stake.com \
   --op-account my.1password.com
 ```
 
-After a successful login, `stake-cli` stores the resolved `op-item` and `op-account` alongside that account's saved metadata, so later runs can usually use a bare command such as `./dist/stake-cli auth login family-trust`.
+After a successful login, `stake-cli` stores the resolved `op-item` and `op-account` alongside that account's saved metadata, so later runs can usually use a bare command such as `./dist/stake-cli auth login example-trust`.
 
 The 1Password-backed flow expects the item to expose Stake credentials through standard fields:
 
@@ -126,6 +127,7 @@ Once auth is stored locally, `stake-cli` talks directly to Stake:
 ```bash
 ./dist/stake-cli status
 ./dist/stake-cli users primary
+./dist/stake-cli cash primary
 ./dist/stake-cli trades primary
 ```
 
