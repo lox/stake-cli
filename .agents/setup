@@ -52,11 +52,11 @@ if [[ ! -e "$profile" ]]; then
   printf '%s\n' '[[ -f "$HOME/.profile" ]] && source "$HOME/.profile"' > "$profile"
 fi
 if ! grep -Fqx "$profile_marker" "$profile" 2>/dev/null; then
-  cat >> "$profile" <<EOF
-
-$profile_marker
-export PATH="\$HOME/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH"
-EOF
+  printf '\n%s\n' "$profile_marker" >> "$profile"
+fi
+path_export='export PATH="$HOME/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"'
+if ! grep -Fqx "$path_export" "$profile" 2>/dev/null; then
+  printf '%s\n' "$path_export" >> "$profile"
 fi
 
 step "Orb setup complete"
