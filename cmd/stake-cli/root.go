@@ -30,6 +30,7 @@ type cli struct {
 	Auth   authCmd   `cmd:"" help:"Manage stored Stake auth"`
 	Status statusCmd `cmd:"" help:"Validate stored sessions and print live status for every account"`
 	Users  usersCmd  `cmd:"" help:"List switchable Stake users for a stored account"`
+	Cash   cashCmd   `cmd:"" help:"Fetch current cash balances for a stored account"`
 	Trades tradesCmd `cmd:"" help:"Fetch normalized trades for a stored account"`
 }
 
@@ -195,6 +196,13 @@ type tradesResponse struct {
 	Count     int            `json:"count"`
 	FetchedAt time.Time      `json:"fetched_at"`
 	Trades    []*types.Trade `json:"trades"`
+}
+
+type cashResponse struct {
+	Account   string              `json:"account"`
+	Count     int                 `json:"count"`
+	FetchedAt time.Time           `json:"fetched_at"`
+	Balances  []stake.CashBalance `json:"balances"`
 }
 
 type authProbeResponse struct {
@@ -1258,6 +1266,44 @@ type authStatusCmd struct{}
 
 func (c *authStatusCmd) Run(runtime *runtime) error {
 	return (&statusCmd{}).Run(runtime)
+}
+
+type cashCmd struct {
+	Account string `arg:"" name:"account" help:"Stored account name"`
+}
+
+func (c *cashCmd) Run(runtime *runtime) error {
+	entry, err := runtime.storedAccount(c.Account)
+	if err != nil {
+		return err
+	}
+
+	client := runtime.stakeClient(c.Account, entry.SessionToken)
+	balances, err := client.FetchCashBalances(runtime.ctx)
+	if err != nil {
+		return err
+	}
+	fetchedAt := time.Now().UTC()
+
+	if err := sessionstore.Update(runtime.authStorePath, func(store *sessionstore.File) error {
+		updated, err := store.Get(c.Account)
+		if err != nil {
+			return err
+		}
+		updated.SessionToken = client.SessionToken()
+		updated.UpdatedAt = fetchedAt
+		store.Upsert(*updated)
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	return writeOutput(runtime.stdout, cashResponse{
+		Account:   c.Account,
+		Count:     len(balances),
+		FetchedAt: fetchedAt,
+		Balances:  balances,
+	})
 }
 
 type tradesCmd struct {

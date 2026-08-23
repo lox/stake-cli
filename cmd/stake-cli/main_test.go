@@ -260,6 +260,118 @@ func TestExecuteUsersCommandUsesStoredAuth(t *testing.T) {
 	}
 }
 
+func TestExecuteCashCommandUsesStoredAuth(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "accounts.json")
+	store := &sessionstore.File{}
+	store.Upsert(sessionstore.Entry{Name: "primary", SessionToken: "stored-token"})
+	if err := sessionstore.Save(storePath, store); err != nil {
+		t.Fatalf("Save returned error: %v", err)
+	}
+
+	requestCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestCount++
+
+		if got := r.Header.Get("Stake-Session-Token"); got != "stored-token" && got != "rotated-token" {
+			t.Fatalf("unexpected token header %q", got)
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.URL.Path {
+		case "/api/user":
+			w.Header().Set("Stake-Session-Token", "rotated-token")
+			if err := json.NewEncoder(w).Encode(stake.User{UserID: "user-123", Email: "account@example.test", Username: "sample-user", AccountType: "individual"}); err != nil {
+				t.Fatalf("encoding user response: %v", err)
+			}
+		case "/api/asx/cash":
+			if got := r.Header.Get("Stake-Session-Token"); got != "rotated-token" {
+				t.Fatalf("expected rotated token for ASX cash, got %q", got)
+			}
+			if err := json.NewEncoder(w).Encode(map[string]float64{
+				"settledCash":                       100.25,
+				"postedBalance":                     100.25,
+				"tradeSettlement":                   5,
+				"buyingPower":                       95.25,
+				"pendingBuys":                       2,
+				"pendingBids":                       1,
+				"settlementHold":                    0.5,
+				"pendingWithdrawals":                4,
+				"cashAvailableForWithdrawal":        90.5,
+				"cashAvailableForWithdrawalRaw":     90.5,
+				"cashAvailableForTransfer":          89.75,
+				"cashAvailableForWithdrawalHold":    1.25,
+				"clearingCash":                      3,
+				"cashAvailableForExpressWithdrawal": 88.5,
+			}); err != nil {
+				t.Fatalf("encoding ASX cash response: %v", err)
+			}
+		case "/api/users/accounts/cash":
+			if got := r.Header.Get("Stake-Session-Token"); got != "rotated-token" {
+				t.Fatalf("expected rotated token for US cash, got %q", got)
+			}
+			if err := json.NewEncoder(w).Encode(map[string]float64{
+				"cashBalance":                       25.5,
+				"cashAvailableForWithdrawal":        20.25,
+				"cashAvailableForTransfer":          19.75,
+				"cashAvailableForTrade":             18.5,
+				"pendingWithdrawalAmount":           1.5,
+				"pendingFundingAmount":              0.75,
+				"unsettledSellsAmount":              2.5,
+				"pendingOrdersAmount":               3.5,
+				"liquidCash":                        17.25,
+				"transferHoldAmount":                0.5,
+				"cashAvailableForExpressWithdrawal": 19,
+			}); err != nil {
+				t.Fatalf("encoding US cash response: %v", err)
+			}
+		default:
+			t.Fatalf("unexpected request path %q", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	var stdout bytes.Buffer
+	if err := execute(context.Background(), []string{"--auth-store", storePath, "--base-url", server.URL, "cash", "primary"}, &stdout, &bytes.Buffer{}); err != nil {
+		t.Fatalf("execute returned error: %v", err)
+	}
+
+	var response cashResponse
+	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
+		t.Fatalf("decoding stdout: %v", err)
+	}
+	if response.Account != "primary" {
+		t.Fatalf("expected primary account, got %q", response.Account)
+	}
+	if response.Count != 2 {
+		t.Fatalf("expected 2 balances, got %d", response.Count)
+	}
+	if len(response.Balances) != 2 {
+		t.Fatalf("expected 2 balances, got %d", len(response.Balances))
+	}
+	if response.Balances[0].Market != stake.CashMarketASX {
+		t.Fatalf("expected first market %q, got %q", stake.CashMarketASX, response.Balances[0].Market)
+	}
+	if response.Balances[1].Market != stake.CashMarketUS {
+		t.Fatalf("expected second market %q, got %q", stake.CashMarketUS, response.Balances[1].Market)
+	}
+
+	updatedStore, err := sessionstore.Load(storePath)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	entry, err := updatedStore.Get("primary")
+	if err != nil {
+		t.Fatalf("Get returned error: %v", err)
+	}
+	if entry.SessionToken != "rotated-token" {
+		t.Fatalf("expected rotated token to be stored, got %q", entry.SessionToken)
+	}
+	if requestCount != 3 {
+		t.Fatalf("expected 3 requests, got %d", requestCount)
+	}
+}
+
 func TestGeneratedAliasesUsesShortStableNames(t *testing.T) {
 	storePath := filepath.Join(t.TempDir(), "accounts.json")
 	runtime := &runtime{authStorePath: storePath}

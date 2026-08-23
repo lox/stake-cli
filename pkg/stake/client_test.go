@@ -6,11 +6,123 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/log"
+	"github.com/shopspring/decimal"
 )
+
+func TestFetchCashBalancesNormalizesStakeResponses(t *testing.T) {
+	requestPaths := make([]string, 0, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestPaths = append(requestPaths, r.URL.Path)
+
+		if got := r.Header.Get("Stake-Session-Token"); got != "initial-token" {
+			t.Fatalf("expected initial token header, got %q", got)
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+
+		switch r.URL.Path {
+		case "/api/user":
+			if err := json.NewEncoder(w).Encode(User{Email: "account@example.test", Username: "sample-user", AccountType: "individual"}); err != nil {
+				t.Fatalf("encoding user response: %v", err)
+			}
+		case "/api/asx/cash":
+			if err := json.NewEncoder(w).Encode(map[string]float64{
+				"settledCash":                       1234.56,
+				"postedBalance":                     1234.56,
+				"tradeSettlement":                   12.34,
+				"buyingPower":                       1200.01,
+				"pendingBuys":                       50.5,
+				"pendingBids":                       10,
+				"settlementHold":                    5.25,
+				"pendingWithdrawals":                25,
+				"cashAvailableForWithdrawal":        1100,
+				"cashAvailableForWithdrawalRaw":     1100,
+				"cashAvailableForTransfer":          1090,
+				"cashAvailableForWithdrawalHold":    20,
+				"clearingCash":                      30,
+				"cashAvailableForExpressWithdrawal": 1085,
+			}); err != nil {
+				t.Fatalf("encoding ASX cash response: %v", err)
+			}
+		case "/api/users/accounts/cash":
+			if err := json.NewEncoder(w).Encode(map[string]float64{
+				"cashBalance":                       250.75,
+				"cashAvailableForWithdrawal":        200.5,
+				"cashAvailableForTransfer":          190.25,
+				"cashAvailableForTrade":             180.75,
+				"pendingWithdrawalAmount":           15.5,
+				"pendingFundingAmount":              8.25,
+				"unsettledSellsAmount":              9.5,
+				"pendingOrdersAmount":               11.75,
+				"liquidCash":                        175.5,
+				"transferHoldAmount":                4.5,
+				"cashAvailableForExpressWithdrawal": 199.25,
+			}); err != nil {
+				t.Fatalf("encoding US cash response: %v", err)
+			}
+		default:
+			t.Fatalf("unexpected request path %q", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	client := NewClient(Config{
+		BaseURL:      server.URL,
+		SessionToken: "initial-token",
+	}, log.New(io.Discard))
+
+	balances, err := client.FetchCashBalances(context.Background())
+	if err != nil {
+		t.Fatalf("FetchCashBalances returned error: %v", err)
+	}
+
+	if want := []string{"/api/user", "/api/asx/cash", "/api/users/accounts/cash"}; !reflect.DeepEqual(requestPaths, want) {
+		t.Fatalf("unexpected request paths: got %v want %v", requestPaths, want)
+	}
+
+	if len(balances) != 2 {
+		t.Fatalf("expected 2 balances, got %d", len(balances))
+	}
+
+	asx := balances[0]
+	if asx.Market != CashMarketASX {
+		t.Fatalf("expected first balance market %q, got %q", CashMarketASX, asx.Market)
+	}
+	if asx.Currency != "AUD" {
+		t.Fatalf("expected first balance currency AUD, got %q", asx.Currency)
+	}
+	if !asx.PostedBalance.Equal(decimal.RequireFromString("1234.56")) {
+		t.Fatalf("expected first balance posted balance 1234.56, got %s", asx.PostedBalance)
+	}
+	if !asx.CashAvailableForExpressWithdrawal.Equal(decimal.RequireFromString("1085")) {
+		t.Fatalf("expected first balance express withdrawal 1085, got %s", asx.CashAvailableForExpressWithdrawal)
+	}
+
+	us := balances[1]
+	if us.Market != CashMarketUS {
+		t.Fatalf("expected second balance market %q, got %q", CashMarketUS, us.Market)
+	}
+	if us.Currency != "USD" {
+		t.Fatalf("expected second balance currency USD, got %q", us.Currency)
+	}
+	if !us.SettledCash.Equal(decimal.RequireFromString("250.75")) {
+		t.Fatalf("expected second balance settled cash 250.75, got %s", us.SettledCash)
+	}
+	if !us.BuyingPower.Equal(decimal.RequireFromString("180.75")) {
+		t.Fatalf("expected second balance buying power 180.75, got %s", us.BuyingPower)
+	}
+	if !us.PendingWithdrawals.Equal(decimal.RequireFromString("15.5")) {
+		t.Fatalf("expected second balance pending withdrawals 15.5, got %s", us.PendingWithdrawals)
+	}
+	if !us.LiquidCash.Equal(decimal.RequireFromString("175.5")) {
+		t.Fatalf("expected second balance liquid cash 175.5, got %s", us.LiquidCash)
+	}
+}
 
 func TestValidateSessionRefreshesSessionToken(t *testing.T) {
 	seenTokens := make([]string, 0, 2)

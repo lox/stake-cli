@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -110,6 +111,32 @@ type ListedUserProduct struct {
 	ExtendedHoursEnabled        bool   `json:"extendedHoursEnabled"`
 }
 
+const (
+	CashMarketASX = "ASX"
+	CashMarketUS  = "US"
+)
+
+// CashBalance represents a normalized Stake cash balance for one market.
+type CashBalance struct {
+	Market                            string          `json:"market"`
+	Currency                          string          `json:"currency"`
+	SettledCash                       decimal.Decimal `json:"settled_cash"`
+	PostedBalance                     decimal.Decimal `json:"posted_balance"`
+	TradeSettlement                   decimal.Decimal `json:"trade_settlement"`
+	BuyingPower                       decimal.Decimal `json:"buying_power"`
+	PendingBuys                       decimal.Decimal `json:"pending_buys"`
+	PendingBids                       decimal.Decimal `json:"pending_bids"`
+	SettlementHold                    decimal.Decimal `json:"settlement_hold"`
+	PendingWithdrawals                decimal.Decimal `json:"pending_withdrawals"`
+	CashAvailableForWithdrawal        decimal.Decimal `json:"cash_available_for_withdrawal"`
+	CashAvailableForWithdrawalRaw     decimal.Decimal `json:"cash_available_for_withdrawal_raw"`
+	CashAvailableForTransfer          decimal.Decimal `json:"cash_available_for_transfer"`
+	CashAvailableForWithdrawalHold    decimal.Decimal `json:"cash_available_for_withdrawal_hold"`
+	ClearingCash                      decimal.Decimal `json:"clearing_cash"`
+	CashAvailableForExpressWithdrawal decimal.Decimal `json:"cash_available_for_express_withdrawal"`
+	LiquidCash                        decimal.Decimal `json:"liquid_cash"`
+}
+
 // ValidateSession validates the session token by calling /api/user
 func (c *Client) ValidateSession(ctx context.Context) (*User, error) {
 	var user User
@@ -154,6 +181,44 @@ func (c *Client) SwitchUser(ctx context.Context, userID string) error {
 	return nil
 }
 
+// FetchCashBalances retrieves current cash balances across the available Stake markets.
+func (c *Client) FetchCashBalances(ctx context.Context) ([]CashBalance, error) {
+	user, err := c.ValidateSession(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("session validation failed (token may be expired): %w", err)
+	}
+	c.logger.Info("Authenticated as", "user", user.Email, "account_type", user.AccountType)
+
+	balances := make([]CashBalance, 0, 2)
+	errs := make([]string, 0, 2)
+
+	c.logger.Info("Fetching ASX cash")
+	asxBalance, err := c.fetchASXCash(ctx)
+	if err != nil {
+		c.logger.Warn("Failed to fetch ASX cash", "error", err)
+		errs = append(errs, fmt.Sprintf("ASX cash: %v", err))
+	} else {
+		c.logger.Info("Fetched ASX cash", "buying_power", asxBalance.BuyingPower, "available_for_withdrawal", asxBalance.CashAvailableForWithdrawal)
+		balances = append(balances, *asxBalance)
+	}
+
+	c.logger.Info("Fetching US cash")
+	usBalance, err := c.fetchUSCash(ctx)
+	if err != nil {
+		c.logger.Warn("Failed to fetch US cash", "error", err)
+		errs = append(errs, fmt.Sprintf("US cash: %v", err))
+	} else {
+		c.logger.Info("Fetched US cash", "buying_power", usBalance.BuyingPower, "available_for_withdrawal", usBalance.CashAvailableForWithdrawal)
+		balances = append(balances, *usBalance)
+	}
+
+	if len(balances) == 0 && len(errs) > 0 {
+		return nil, errors.New(strings.Join(errs, "; "))
+	}
+
+	return balances, nil
+}
+
 // FetchTrades retrieves all trades from both ASX and NYSE exchanges
 func (c *Client) FetchTrades(ctx context.Context, account string) ([]*types.Trade, error) {
 	// Validate session first
@@ -195,6 +260,91 @@ func (c *Client) FetchTrades(ctx context.Context, account string) ([]*types.Trad
 	}
 
 	return allTrades, nil
+}
+
+type asxCashResponse struct {
+	SettledCash                       float64 `json:"settledCash"`
+	PostedBalance                     float64 `json:"postedBalance"`
+	TradeSettlement                   float64 `json:"tradeSettlement"`
+	BuyingPower                       float64 `json:"buyingPower"`
+	PendingBuys                       float64 `json:"pendingBuys"`
+	PendingBids                       float64 `json:"pendingBids"`
+	SettlementHold                    float64 `json:"settlementHold"`
+	PendingWithdrawals                float64 `json:"pendingWithdrawals"`
+	CashAvailableForWithdrawal        float64 `json:"cashAvailableForWithdrawal"`
+	CashAvailableForWithdrawalRaw     float64 `json:"cashAvailableForWithdrawalRaw"`
+	CashAvailableForTransfer          float64 `json:"cashAvailableForTransfer"`
+	CashAvailableForWithdrawalHold    float64 `json:"cashAvailableForWithdrawalHold"`
+	ClearingCash                      float64 `json:"clearingCash"`
+	CashAvailableForExpressWithdrawal float64 `json:"cashAvailableForExpressWithdrawal"`
+}
+
+type usCashResponse struct {
+	CashBalance                       float64 `json:"cashBalance"`
+	CashAvailableForWithdrawal        float64 `json:"cashAvailableForWithdrawal"`
+	CashAvailableForTransfer          float64 `json:"cashAvailableForTransfer"`
+	CashAvailableForTrade             float64 `json:"cashAvailableForTrade"`
+	PendingWithdrawalAmount           float64 `json:"pendingWithdrawalAmount"`
+	PendingFundingAmount              float64 `json:"pendingFundingAmount"`
+	UnsettledSellsAmount              float64 `json:"unsettledSellsAmount"`
+	PendingOrdersAmount               float64 `json:"pendingOrdersAmount"`
+	LiquidCash                        float64 `json:"liquidCash"`
+	TransferHoldAmount                float64 `json:"transferHoldAmount"`
+	CashAvailableForExpressWithdrawal float64 `json:"cashAvailableForExpressWithdrawal"`
+}
+
+func (c *Client) fetchASXCash(ctx context.Context) (*CashBalance, error) {
+	var response asxCashResponse
+	if err := c.doGet(ctx, "/api/asx/cash", &response); err != nil {
+		return nil, fmt.Errorf("fetching ASX cash: %w", err)
+	}
+
+	return &CashBalance{
+		Market:                            CashMarketASX,
+		Currency:                          "AUD",
+		SettledCash:                       decimalFromFloat(response.SettledCash),
+		PostedBalance:                     decimalFromFloat(response.PostedBalance),
+		TradeSettlement:                   decimalFromFloat(response.TradeSettlement),
+		BuyingPower:                       decimalFromFloat(response.BuyingPower),
+		PendingBuys:                       decimalFromFloat(response.PendingBuys),
+		PendingBids:                       decimalFromFloat(response.PendingBids),
+		SettlementHold:                    decimalFromFloat(response.SettlementHold),
+		PendingWithdrawals:                decimalFromFloat(response.PendingWithdrawals),
+		CashAvailableForWithdrawal:        decimalFromFloat(response.CashAvailableForWithdrawal),
+		CashAvailableForWithdrawalRaw:     decimalFromFloat(response.CashAvailableForWithdrawalRaw),
+		CashAvailableForTransfer:          decimalFromFloat(response.CashAvailableForTransfer),
+		CashAvailableForWithdrawalHold:    decimalFromFloat(response.CashAvailableForWithdrawalHold),
+		ClearingCash:                      decimalFromFloat(response.ClearingCash),
+		CashAvailableForExpressWithdrawal: decimalFromFloat(response.CashAvailableForExpressWithdrawal),
+		LiquidCash:                        decimalFromFloat(response.SettledCash),
+	}, nil
+}
+
+func (c *Client) fetchUSCash(ctx context.Context) (*CashBalance, error) {
+	var response usCashResponse
+	if err := c.doGet(ctx, "/api/users/accounts/cash", &response); err != nil {
+		return nil, fmt.Errorf("fetching US cash: %w", err)
+	}
+
+	return &CashBalance{
+		Market:                            CashMarketUS,
+		Currency:                          "USD",
+		SettledCash:                       decimalFromFloat(response.CashBalance),
+		PostedBalance:                     decimalFromFloat(response.CashBalance),
+		TradeSettlement:                   decimalFromFloat(response.UnsettledSellsAmount),
+		BuyingPower:                       decimalFromFloat(response.CashAvailableForTrade),
+		PendingBuys:                       decimalFromFloat(response.PendingOrdersAmount),
+		PendingBids:                       decimal.Zero,
+		SettlementHold:                    decimalFromFloat(response.TransferHoldAmount),
+		PendingWithdrawals:                decimalFromFloat(response.PendingWithdrawalAmount),
+		CashAvailableForWithdrawal:        decimalFromFloat(response.CashAvailableForWithdrawal),
+		CashAvailableForWithdrawalRaw:     decimalFromFloat(response.CashAvailableForWithdrawal),
+		CashAvailableForTransfer:          decimalFromFloat(response.CashAvailableForTransfer),
+		CashAvailableForWithdrawalHold:    decimalFromFloat(response.PendingWithdrawalAmount),
+		ClearingCash:                      decimalFromFloat(response.PendingFundingAmount),
+		CashAvailableForExpressWithdrawal: decimalFromFloat(response.CashAvailableForExpressWithdrawal),
+		LiquidCash:                        decimalFromFloat(response.LiquidCash),
+	}, nil
 }
 
 // ASX API types
@@ -535,6 +685,10 @@ func nyseFeeAmount(txn nyseTransaction) decimal.Decimal {
 	}
 
 	return decimal.NewFromFloat(totalFees).Abs()
+}
+
+func decimalFromFloat(value float64) decimal.Decimal {
+	return decimal.NewFromFloat(value)
 }
 
 // doGet performs an authenticated GET request
