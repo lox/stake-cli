@@ -55,9 +55,7 @@ if ! grep -Fqx "$profile_marker" "$profile" 2>/dev/null; then
   cat >> "$profile" <<EOF
 
 $profile_marker
-if [[ "\${PWD}" == "$repo_root" ]]; then
-  export PATH="\$HOME/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH"
-fi
+export PATH="\$HOME/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH"
 EOF
 fi
 
